@@ -57,6 +57,7 @@ public class LancamentoFormActivity extends AppCompatActivity {
     private String data;
     private Long rubricaId;
     private OpcoesRubrica opcoes;
+    private List<Rubrica> rubricas;
     private String estadoInicial;
 
     private MaterialButtonToggleGroup tipo;
@@ -127,6 +128,7 @@ public class LancamentoFormActivity extends AppCompatActivity {
             if (!marcado) return;
             erroTipo.setVisibility(View.GONE);
             campoRubrica.setHint(id == R.id.tipo_despesa ? R.string.rubrica : R.string.rubrica_opcional);
+            ligarOpcoesRubrica();
         });
         TextWatcher recalcular = new TextWatcher() {
             @Override
@@ -174,8 +176,8 @@ public class LancamentoFormActivity extends AppCompatActivity {
         estado.carregando();
         chamada = Chamadas.enfileirar(this, GestaoFinanceiraApp.de(this).getApi().rubricas(projeto.id),
                 lista -> {
-                    opcoes = new OpcoesRubrica(lista, getString(R.string.sem_rubrica), false);
-                    opcoes.ligar(this, rubrica);
+                    rubricas = lista;
+                    ligarOpcoesRubrica();
                     if (editando()) {
                         carregarLancamento();
                     } else {
@@ -186,6 +188,15 @@ public class LancamentoFormActivity extends AppCompatActivity {
                     }
                 },
                 (mensagem, falha) -> estado.erro(mensagem));
+    }
+
+    /** "Sem rubrica" só é opção na receita: despesa sempre exige rubrica. */
+    private void ligarOpcoesRubrica() {
+        if (rubricas == null) return;
+        boolean despesa = Lancamento.DESPESA.equals(tipoEscolhido());
+        opcoes = new OpcoesRubrica(rubricas, despesa ? null : getString(R.string.sem_rubrica), false);
+        opcoes.ligar(this, rubrica);
+        if (despesa && rubricaId == null) rubrica.setText("", false);
     }
 
     private void carregarLancamento() {
