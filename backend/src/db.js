@@ -21,6 +21,9 @@ const pool = new Pool({
   idleTimeoutMillis: 30000,
 });
 
+// Uma conexão ociosa derrubada pelo servidor (ex.: pooler do Neon) não pode derrubar a API.
+pool.on('error', (erro) => console.error('Conexão ociosa com o banco encerrada:', erro.message));
+
 const query = (texto, params) => pool.query(texto, params);
 
 /** Executa fn(cliente) dentro de uma transação; desfaz tudo se algo falhar. */

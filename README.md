@@ -22,11 +22,74 @@ orçamentária de projetos de pesquisa, por rubricas e demonstrativos.
 | UI | AppCompat + Material Components 3 |
 | Credenciais | token cifrado com AES-GCM via Android Keystore; a senha nunca é salva |
 | API | [`backend/`](backend/): Node.js 24 + **PostgreSQL** (driver `pg`), em Docker |
-| Servidor | PC próprio com Docker: PostgreSQL + API + Caddy (HTTPS) + backup diário, ver [servidor próprio](docs/servidor-proprio.md) |
+| Nuvem | API como **Neon Function** + banco **Neon Postgres** (padrão do app), ver [API na nuvem](#api-na-nuvem-neon) |
+| Servidor | Alternativa: PC próprio com Docker: PostgreSQL + API + Caddy (HTTPS) + backup diário, ver [servidor próprio](docs/servidor-proprio.md) |
 
 Pelas premissas do PDF, o app **não acessa banco de dados diretamente**: tudo passa pela API REST autenticada
 (contrato em [docs/api-endpoints.md](docs/api-endpoints.md)). O enunciado trata o backend como **entrega separada**
 do aplicativo; ele está neste repositório, na pasta `backend/`, para o app ter um servidor e um banco reais.
+
+## Bibliotecas e ferramentas
+
+### App Android (`android/`)
+
+Versões em [`android/gradle/libs.versions.toml`](android/gradle/libs.versions.toml).
+
+| Biblioteca | Versão | Para que serve |
+|---|---|---|
+| `androidx.appcompat:appcompat` | 1.8.0 | Activities, toolbar e tema compatíveis com Android 8.0+ |
+| `com.google.android.material:material` | 1.14.0 | Componentes Material 3: campos, botões, diálogos, seletor de data (`MaterialDatePicker`), `Snackbar`, chips |
+| `androidx.recyclerview:recyclerview` | 1.4.0 | Listas de projetos, lançamentos, rubricas e histórico |
+| `androidx.swiperefreshlayout:swiperefreshlayout` | 1.2.0 | "Puxar para atualizar" nas listas e no dashboard |
+| `com.squareup.retrofit2:retrofit` | 3.0.0 | Cliente da API REST (`ApiService`) |
+| `com.squareup.retrofit2:converter-gson` | 3.0.0 | Conversão JSON ↔ objetos Java com Gson (vem junto) |
+| `com.squareup.okhttp3:logging-interceptor` | 4.12.0 | Log das requisições, só no build debug e sem cabeçalhos; traz o OkHttp, que faz timeouts e o envio do JWT |
+| `androidx.exifinterface:exifinterface` | 1.4.1 | Lê a orientação das fotos dos comprovantes para enviá-las na posição certa |
+
+Recursos do próprio Android, sem biblioteca extra:
+
+| Recurso | Uso |
+|---|---|
+| Android Keystore + `javax.crypto` (AES-256-GCM) | Guarda o token JWT cifrado (`SessionManager`) |
+| `ActivityResultContracts` (`TakePicture`, `PickVisualMedia`, `OpenDocument`) | Foto, galeria e PDF dos comprovantes, sem pedir permissão de câmera ou armazenamento |
+| `FileProvider` (AndroidX Core) | Abrir e compartilhar relatórios e comprovantes baixados da API |
+| `Canvas` (view própria `GraficoParticipacaoView`) | Gráfico de rosca do dashboard, sem biblioteca de gráficos |
+
+Testes:
+
+| Biblioteca | Versão | Uso |
+|---|---|---|
+| `junit:junit` | 4.13.2 | Testes unitários na JVM |
+| `androidx.test:core`, `runner`, `rules` / `androidx.test.ext:junit` | 1.6.1 / 1.6.2 / 1.2.1 | Execução dos testes instrumentados |
+| `androidx.test.espresso:espresso-core` e `espresso-contrib` | 3.6.1 | Testes de interface (navegação, login, perfis, rede) |
+| `com.squareup.okhttp3:mockwebserver` | 4.12.0 | API falsa para os testes Espresso não dependerem do backend |
+
+Build: Android Gradle Plugin 9.5, Gradle 9.8, Java 17, R8 (minificação do release).
+
+### API (`backend/`)
+
+A API tem **uma única dependência externa**. O resto usa os módulos nativos do Node.js 24.
+
+| Biblioteca / módulo | Versão | Para que serve |
+|---|---|---|
+| `pg` | 8.23.1 | Driver do PostgreSQL: pool de conexões, transações e migrações |
+| `node:http` | nativo | Servidor HTTP e rotas da API REST (sem framework) |
+| `node:crypto` | nativo | JWT HS256 (HMAC-SHA256), hash de senha com `scrypt` e comparação em tempo constante |
+| `src/pdf.js` | código próprio | **Relatório em PDF (GP-08)**: gerador mínimo que escreve o PDF direto (A4, só texto, fontes padrão), sem biblioteca |
+| `csvRelatorio` em `src/server.js` | código próprio | Exportação em planilha CSV separada por `;`, que abre no Excel |
+
+O app não gera PDF: ele baixa o arquivo pronto da API e o abre ou compartilha com os apps do aparelho.
+
+### Infraestrutura
+
+| Ferramenta | Versão | Uso |
+|---|---|---|
+| Docker / Docker Compose | - | Sobe banco e API, no desenvolvimento e no servidor |
+| `node:24-alpine` | 24 | Imagem base da API |
+| `postgres:18-alpine` | 18 | Banco de dados; no servidor, também o backup diário com `pg_dump` |
+| `caddy:2-alpine` | 2 | HTTPS e certificado (Let's Encrypt ou próprio) na frente da API, no servidor |
+| Neon Functions + Neon Postgres | Node.js 24 / PostgreSQL 18 | API e banco na nuvem, usados pelo app por padrão |
+| CLI `neon` + `@neon/config` | 9.x / 1.x | Declarar (`neon.ts`) e publicar (`neon deploy`) a infraestrutura no Neon |
 
 ## Estrutura
 
@@ -38,6 +101,7 @@ do aplicativo; ele está neste repositório, na pasta `backend/`, para o app ter
 │       ├── data/local/   SessionManager (token JWT cifrado)
 │       └── ui/           login, projetos, dashboard, common
 ├── backend/              API REST (Node.js) + migrações do PostgreSQL + dados de demonstração
+├── neon.ts               Infraestrutura na nuvem (Neon): banco + API como Neon Function
 ├── docker-compose.yml    PostgreSQL + API para desenvolver (HTTP, localhost:3000)
 ├── servidor/             Produção no PC servidor: compose com Caddy (HTTPS) e backup
 ├── docs/                 Requisitos, telas e fluxos, endpoints, permissões, testes, decisões
@@ -47,22 +111,25 @@ do aplicativo; ele está neste repositório, na pasta `backend/`, para o app ter
 
 ## Como rodar
 
-Pré-requisitos: Android Studio (traz JDK e SDK), um emulador (AVD) e Docker.
+O app usa, por padrão, a **API na nuvem** (Neon Functions + Neon Postgres, em HTTPS). Basta o Android Studio:
+não é preciso Docker nem configurar banco.
 
-**Tudo de uma vez:**
+1. Abrir a pasta `android/` no Android Studio, criar ou escolher um emulador (ou ligar um celular) e clicar em *Run*.
+   Pela linha de comando: `cd android && ./gradlew installDebug`.
+2. Entrar com um dos usuários de teste abaixo.
 
-```bash
-./scripts/rodar.sh
-```
+URL da API na nuvem: `https://br-silent-lab-bbm1kjno-api.compute.c-15.us-east-1.aws.neon.tech/api/v1/`
+(teste rápido: abra `.../api/v1/status` no navegador). Ela fica em `android/gradle.properties`.
 
-**Passo a passo:**
+**Rodar com a API local (opcional, para desenvolver o backend):**
 
 1. Banco + API: `docker compose up -d --build` (API em `localhost:3000`, Postgres em `localhost:5432`).
-2. Abrir a pasta `android/` no Android Studio, criar ou escolher um emulador e clicar em *Run*.
-   Pela linha de comando: `cd android && ./gradlew installDebug`.
-3. No build debug, o app usa `http://10.0.2.2:3000/api/v1/` (o computador visto de dentro do emulador).
-   Em aparelho físico, rode `adb reverse tcp:3000 tcp:3000` e use `-PapiUrlDebug=http://localhost:3000/api/v1/`.
-   Para usar o servidor, veja [docs/servidor-proprio.md](docs/servidor-proprio.md#5-apontar-o-app-para-o-servidor).
+2. Instalar o app apontando para ela: `cd android && ./gradlew installDebug -PapiUrlDebug=http://10.0.2.2:3000/api/v1/`
+   (`10.0.2.2` é o computador visto de dentro do emulador). Em aparelho físico, rode `adb reverse tcp:3000 tcp:3000`
+   e use `-PapiUrlDebug=http://localhost:3000/api/v1/`.
+3. Ou tudo de uma vez: `./scripts/rodar.sh`.
+
+Para usar o servidor próprio do grupo, veja [docs/servidor-proprio.md](docs/servidor-proprio.md#5-apontar-o-app-para-o-servidor).
 
 **Usuários de teste** (senha `senha123`):
 
@@ -76,6 +143,32 @@ O projeto 1 reproduz a planilha de orçamento do enunciado; o projeto 3, os valo
 
 Para testar o tratamento de falhas, suba a API com `MOCK_DELAY_MS=1500` (atraso) ou `MOCK_FAIL_RATE=0.3` (30% das
 requisições falham com 503), ou pare a API (`docker compose stop api`), ou ative o modo avião no emulador.
+
+## API na nuvem (Neon)
+
+A mesma API de `backend/` roda como uma **Neon Function** (Node.js 24, HTTPS público), na mesma região do banco
+**Neon Postgres** (`aws-us-east-1`). Tudo é declarado em [`neon.ts`](neon.ts):
+
+- `backend/src/funcao.mjs` é a entrada da função: sobe o servidor de `src/server.js` num endereço interno e repassa as
+  requisições. As rotas são as mesmas da API local.
+- O Neon injeta `DATABASE_URL`; `JWT_SECRET` é um segredo da função, lido do `.env.local` no deploy.
+- As migrações e os dados de demonstração **não** rodam na função. Para aplicá-los a um banco Neon novo, rode a API
+  local uma vez apontando para ele: `DATABASE_URL=<url do neon> SEED_DEMO=true node backend/src/server.js`.
+
+Publicar uma nova versão (precisa de acesso ao projeto no Neon):
+
+```bash
+npm i -g neon            # CLI do Neon
+neon login
+neon env pull            # grava DATABASE_URL e afins em .env.local (fora do git)
+echo "JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")" >> .env.local  # só na 1ª vez
+(cd backend && npm ci)   # o deploy empacota o driver pg junto com a função
+neon deploy --env .env.local
+```
+
+Observação: algumas redes (como a de visitantes da universidade) bloqueiam a porta 5432 do PostgreSQL. Isso afeta só
+conexões diretas ao banco (DBeaver, API local apontando para o Neon); o app não é afetado, porque fala com a API
+pela porta 443 (HTTPS).
 
 ## Gerar APK e AAB
 

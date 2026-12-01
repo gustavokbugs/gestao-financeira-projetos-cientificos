@@ -965,10 +965,16 @@ function encerrar() {
   servidor.close(() => pool.end().finally(() => process.exit(0)));
   setTimeout(() => process.exit(0), 10000).unref();
 }
-process.on('SIGTERM', encerrar);
-process.on('SIGINT', encerrar);
 
-iniciar().catch((erro) => {
-  console.error('Falha ao iniciar a API:', erro);
-  process.exit(1);
-});
+// `node src/server.js` (Docker, npm start): migra, popula e escuta na porta.
+// Importado por outro módulo (src/funcao.mjs, Neon Functions): só exporta o servidor.
+if (require.main === module) {
+  process.on('SIGTERM', encerrar);
+  process.on('SIGINT', encerrar);
+  iniciar().catch((erro) => {
+    console.error('Falha ao iniciar a API:', erro);
+    process.exit(1);
+  });
+}
+
+module.exports = { servidor };
